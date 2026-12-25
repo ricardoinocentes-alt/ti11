@@ -195,6 +195,48 @@ function newCategory(type) {
   return name;
 }
 
+// records and regular payments filed under a category
+const usingCat = (type, name) => [...S.rec.filter(r => r.type === type && r.cat === name), ...recent().filter(t => t.type === type && t.cat === name)];
+
+function deleteCat(type, name) {
+  S.cats[type].splice(S.cats[type].indexOf(name), 1);
+  if (type === 'out') delete S.budgets[name];
+  save();
+  actions.categories(type);
+  toast(`${name} deleted`);
+}
+
+// tick some, pick where they go, repeat until the category is empty, then it is deleted
+function moveOut(type, name, dest) {
+  const items = usingCat(type, name), others = S.cats[type].filter(c => c !== name);
+  open(`<h2 style="margin-top:0">Delete ${esc(name)}</h2>
+    <p class="muted">Tick what to move, choose where, then tap Move. Repeat for other categories.${type === 'out' && name in S.budgets ? ' Its budget will be removed.' : ''}</p>
+    <label class="check"><input type="checkbox" id="all"> Select all (${items.length})</label>
+    <ul>${items.map((t, i) => `<li><label class="check grow"><input type="checkbox" name="pick" value="${i}"> <span class="grow">${esc(t.name || title(t))}<br><span class="muted">${t.every ? `Regular, every ${esc(t.every)}` : nice(t.date)}</span></span>${money(t.amount)}</label></li>`).join('')}</ul>
+    <label>Move to<select id="dest">${options(others.map(c => [c, c]), dest)}</select></label>
+    <button class="link" id="newdest">+ New category</button>
+    <div class="actions"><button class="pill" data-act="categories" data-id="${type}">Back</button><button class="primary" id="move" disabled>Move</button></div>
+    <button class="link warn" id="keep">Delete and leave these ${items.length} as ${esc(name)}</button>`);
+  const boxes = [...sheet.querySelectorAll('[name=pick]')], all = sheet.querySelector('#all'), go = sheet.querySelector('#move');
+  const count = () => {
+    const n = boxes.filter(b => b.checked).length;
+    go.disabled = !n;
+    go.textContent = n ? `Move ${n}` : 'Move';
+    all.checked = n === boxes.length;
+  };
+  all.onchange = () => { boxes.forEach(b => b.checked = all.checked); count(); };
+  boxes.forEach(b => b.onchange = count);
+  sheet.querySelector('#newdest').onclick = () => { const c = newCategory(type); if (c && c !== name) moveOut(type, name, c); };
+  go.onclick = () => {
+    const to = sheet.querySelector('#dest').value, picked = boxes.filter(b => b.checked).map(b => items[+b.value]);
+    picked.forEach(t => t.cat = to);
+    if (picked.length === items.length) deleteCat(type, name);
+    else { save(); moveOut(type, name); }
+    toast(`${picked.length} moved to ${to}`);
+  };
+  sheet.querySelector('#keep').onclick = () => { if (confirm(`Delete ${name}? ${items.length} records keep that name.`)) deleteCat(type, name); };
+}
+
 // quick add: type the amount, tap a category, done
 function add() {
   const d = { type: 'out', amount: '', acc: localStorage.getItem('ti11-acc') || S.accounts[0].id, to: S.accounts[1]?.id, date: today(), note: '' };
@@ -326,19 +368,17 @@ const actions = {
   },
   categories(type) {
     open(`<h2 style="margin-top:0">${type === 'in' ? 'Income' : 'Spending'} categories</h2>
-      <ul>${S.cats[type].map(c => `<li><span>${esc(c)}</span><button class="link" data-act="dropcat" data-id="${type}:${esc(c)}" aria-label="Remove ${esc(c)}">Remove</button></li>`).join('')}</ul>
+      <ul>${S.cats[type].map(c => `<li><span>${esc(c)}</span><button class="link" data-act="dropcat" data-id="${type}:${esc(c)}" aria-label="Delete ${esc(c)}">Delete</button></li>`).join('')}</ul>
       <button class="link" data-act="addcat" data-id="${type}">Add category</button>
-      <p class="muted">Removing a category keeps the records already using it.</p>
+      <p class="muted">If a category has records, you can move them before deleting it.</p>
       <div class="actions"><button class="primary" data-act="settings">Back</button></div>`);
   },
   addcat(type) { if (newCategory(type)) actions.categories(type); },
   dropcat(id) {
-    const type = id.slice(0, id.indexOf(':')), name = id.slice(type.length + 1), list = S.cats[type];
-    if (list.length === 1) return alert('Keep at least one category.');
-    if (!confirm(`Remove ${name}?`)) return;
-    list.splice(list.indexOf(name), 1);
-    save();
-    actions.categories(type);
+    const type = id.slice(0, id.indexOf(':')), name = id.slice(type.length + 1);
+    if (S.cats[type].length === 1) return alert('Keep at least one category.');
+    if (usingCat(type, name).length) return moveOut(type, name);
+    if (confirm(`Delete ${name}?`)) deleteCat(type, name);
   },
   hide() { S.hide = !S.hide; save(); actions.settings(); },
   async backup() {
