@@ -129,11 +129,25 @@ function ring(m) {
     </section>`;
 }
 
+const HOME_ZONE = 'Europe/London';
+// follows the phone's time zone; away from home it also says where you are and the time back home
+function clockText(now = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  const at = (tz, opts) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, ...opts }).format(now);
+  const time = tz => at(tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const hour = +time(zone).slice(0, 2);
+  const hello = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const line = `${hello}. ${at(zone, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time(zone)}`;
+  if (zone === HOME_ZONE) return line;
+  const place = zone.split('/').at(-1).replace(/_/g, ' ');
+  return `${line} in ${place}${time(zone) === time(HOME_ZONE) ? '' : ` (${time(HOME_ZONE)} at home)`}`;
+}
+setInterval(() => { const el = $('#clock'); if (el) el.textContent = clockText(); }, 5000);
+
 const screens = {
   home() {
     const m = Ti.month(S, today().slice(0, 7));
     const soon = upcoming(Ti.iso(new Date(Date.now() + 14 * 864e5)));
-    return `<header><h1>Ti11</h1><button class="link" data-act="settings">Settings</button></header>
+    return `<header><div><h1>Ti11</h1><div class="muted" id="clock">${esc(clockText())}</div></div><button class="link" data-act="settings">Settings</button></header>
       ${ring(m)}
       ${backupNote()}
       ${soon.length ? `<h2>Coming up</h2><ul>${soon.map(recRow).join('')}</ul>` : ''}
