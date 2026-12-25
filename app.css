@@ -83,3 +83,5 @@ body.locked > :not(#lock) { visibility: hidden; }
 #cats .held { transform: scale(1.1); border-color: var(--mint); color: var(--mint); }
 #cats { gap: 6px; }
 #cats button { min-height: 36px; padding: 4px 12px; font-size: 15px; }
+#bin { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 5; padding: 20px; border: 2px dashed var(--amber, #F5A524); border-radius: 16px; background: var(--raised); color: var(--amber, #F5A524); text-align: center; font-weight: 700; }
+#bin.hot { background: var(--amber, #F5A524); color: #0B0F19; }

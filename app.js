@@ -53,6 +53,7 @@ const accName = id => S.accounts.find(a => a.id === id)?.name ?? '';
 const title = t => t.type === 'move' ? `${accName(t.acc)} to ${accName(t.to)}` : t.note || t.cat;
 
 function toast(text, undo) {
+  (sheet.open ? sheet : document.body).append(toastBox);
   toastBox.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
   toastBox.className = 'show';
   if (undo) toastBox.querySelector('button').onclick = () => { toastBox.className = ''; undo(); };
@@ -197,6 +198,7 @@ function render() {
 
 function open(html) { sheet.innerHTML = html; if (!sheet.open) sheet.showModal(); }
 const close = () => sheet.close();
+sheet.addEventListener('close', () => document.body.append(toastBox));
 const options = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
 const accOptions = sel => options(S.accounts.map(a => [a.id, a.name]), sel);
 const field = (label, name, value = '', attrs = '') => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
@@ -321,21 +323,26 @@ function moveOut(type, name, dest) {
 }
 
 // hold a category, then drag it; returns a check that swallows the tap ending a drag
-function sortable(box, done) {
-  let held = null, timer, start, endedAt = 0;
+function sortable(box, done, drop) {
+  let held = null, timer, start, endedAt = 0, bin = null;
   if (!box) return () => false;
-  const stop = () => {
+  const stop = e => {
     clearTimeout(timer);
     ['pointermove', 'pointerup', 'pointercancel'].forEach((n, i) => document.removeEventListener(n, i ? stop : move));
     if (!held) return;
+    const gone = e?.type === 'pointerup' && bin.classList.contains('hot') ? held.dataset.cat : null;
+    bin.remove();
     held.classList.remove('held');
     held = null;
     endedAt = Date.now();
-    done([...box.querySelectorAll('[data-cat]')].map(b => b.dataset.cat));
+    if (gone) drop(gone);
+    else done([...box.querySelectorAll('[data-cat]')].map(b => b.dataset.cat));
   };
   const move = e => {
     if (!held) { if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) stop(); return; } // a scroll, not a hold
-    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-cat]');
+    const at = document.elementFromPoint(e.clientX, e.clientY);
+    bin.classList.toggle('hot', at === bin);
+    const over = at?.closest('[data-cat]');
     if (!over || over === held || over.parentNode !== box) return;
     const later = held.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
     box.insertBefore(held, later ? over.nextSibling : over);
@@ -344,7 +351,14 @@ function sortable(box, done) {
     const chip = e.target.closest('[data-cat]');
     if (!chip) return;
     start = { x: e.clientX, y: e.clientY };
-    timer = setTimeout(() => { held = chip; chip.classList.add('held'); }, 350);
+    timer = setTimeout(() => {
+      held = chip;
+      chip.classList.add('held');
+      bin = document.createElement('div');
+      bin.id = 'bin';
+      bin.textContent = 'Drag here to delete';
+      box.closest('dialog').append(bin);
+    }, 350);
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', stop);
     document.addEventListener('pointercancel', stop);
@@ -376,11 +390,21 @@ function add() {
       <div class="amount num" aria-live="polite">${esc(d.amount || '0')} <span class="muted">${esc(S.currency)}</span></div>
       <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-key="${k}" ${k === '⌫' ? 'aria-label="Delete digit"' : ''}>${k}</button>`).join('')}</div>
       ${d.type !== 'move' && usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}
-      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save. Hold and drag to reorder.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
+      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save. Hold and drag to reorder or delete.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
       <label>Note (optional)<input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Where or what"></label>
       <div class="row"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>`);
     sheet.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { d.type = b.dataset.type; draw(); });
-    const dropped = sortable(sheet.querySelector('#cats'), order => { S.cats[d.type] = order; save(); });
+    const dropped = sortable(sheet.querySelector('#cats'), order => { S.cats[d.type] = order; save(); }, name => {
+      const type = d.type;
+      if (S.cats[type].length === 1) { toast('Keep at least one category'); return draw(); }
+      if (usingCat(type, name).length) return moveOut(type, name); // has records: choose where they go
+      const undo = snapshot();
+      S.cats[type].splice(S.cats[type].indexOf(name), 1);
+      if (type === 'out') delete S.budgets[name];
+      save();
+      draw();
+      toast(`${name} deleted`, () => { undo(); if (sheet.open) draw(); });
+    });
     sheet.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { if (!dropped()) commit(b.dataset.cat); });
     sheet.querySelectorAll('[data-again]').forEach(b => b.onclick = () => { close(); again(S.tx.find(t => t.id === b.dataset.again)); });
     const fresh = sheet.querySelector('#newcat');
