@@ -130,24 +130,28 @@ function ring(m) {
 }
 
 const HOME_ZONE = 'Europe/London';
+const hourIn = (zone = Intl.DateTimeFormat().resolvedOptions().timeZone, now = new Date()) => +new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }).format(now);
+const isNight = hour => hour < 6 || hour >= 18;
+// sun by day, moon by night, one fading into the other
+const skyHtml = () => `<svg id="sky" class="${isNight(hourIn()) ? 'night' : ''}" viewBox="0 0 24 24" aria-hidden="true"><g class="sun"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M19.8 4.2l-2.1 2.1M6.3 17.7l-2.1 2.1"/></g><path class="moon" d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>`;
 // follows the phone's time zone; away from home it also says where you are and the time back home
 function clockText(now = new Date(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
   const at = (tz, opts) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, ...opts }).format(now);
-  const time = tz => at(tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const hour = +time(zone).slice(0, 2);
+  const time = tz => at(tz, { hour: 'numeric', minute: '2-digit', hourCycle: 'h12' });
+  const hour = hourIn(zone, now);
   const hello = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const line = `${hello}. ${at(zone, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time(zone)}`;
   if (zone === HOME_ZONE) return line;
   const place = zone.split('/').at(-1).replace(/_/g, ' ');
   return `${line} in ${place}${time(zone) === time(HOME_ZONE) ? '' : ` (${time(HOME_ZONE)} at home)`}`;
 }
-setInterval(() => { const el = $('#clock'); if (el) el.textContent = clockText(); }, 5000);
+setInterval(() => { const el = $('#clock'); if (!el) return; el.textContent = clockText(); $('#sky').classList.toggle('night', isNight(hourIn())); }, 5000);
 
 const screens = {
   home() {
     const m = Ti.month(S, today().slice(0, 7));
     const soon = upcoming(Ti.iso(new Date(Date.now() + 14 * 864e5)));
-    return `<header><div><h1>Ti11</h1><div class="muted" id="clock">${esc(clockText())}</div></div><button class="link" data-act="settings">Settings</button></header>
+    return `<header><div><h1>Ti11</h1><div class="now">${skyHtml()}<span class="muted" id="clock">${esc(clockText())}</span></div></div><button class="link" data-act="settings">Settings</button></header>
       ${ring(m)}
       ${backupNote()}
       ${soon.length ? `<h2>Coming up</h2><ul>${soon.map(recRow).join('')}</ul>` : ''}

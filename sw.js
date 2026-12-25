@@ -1,5 +1,5 @@
 // network first, cached copy when offline
-const CACHE = 'ti11-v12';
+const CACHE = 'ti11-v13';
 const FILES = ['./', 'index.html', 'app.css', 'logic.js', 'app.js', 'lock.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ti11-') && k !== CACHE).map(k => caches.delete(k))))));

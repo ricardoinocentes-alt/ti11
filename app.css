@@ -114,3 +114,11 @@ li.day { padding: 16px 0 4px; border-bottom: 2px solid var(--muted); color: var(
 .keys.calc { grid-template-columns: repeat(4, 1fr); }
 .keys.calc .op { color: var(--mint); font-weight: 700; }
 .hint { margin-top: 10px; }
+.now { display: flex; align-items: center; gap: 6px; }
+#sky { width: 20px; height: 20px; flex: none; }
+#sky .sun { fill: var(--warn); stroke: var(--warn); stroke-width: 2; stroke-linecap: round; transition: opacity 1.5s; }
+#sky .moon { fill: var(--ink); opacity: 0; transition: opacity 1.5s; }
+#sky.night .sun { opacity: 0; }
+#sky.night .moon { opacity: 1; animation: moonfade 5s ease-in-out infinite; }
+@keyframes moonfade { 0% { opacity: 0; } 30%, 75% { opacity: 1; } 100% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #sky .sun, #sky .moon { transition: none; } #sky.night .moon { animation: none; } }
