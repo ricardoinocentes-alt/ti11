@@ -67,7 +67,19 @@ function snapshot() {
   return () => { S = normalize(JSON.parse(was)); save(); };
 }
 
-const txRow = t => `<li><button class="main" data-act="edit" data-id="${esc(t.id)}"><span>${esc(title(t))}<br><span class="muted">${esc(t.type === 'move' ? 'Transfer' : t.cat)}, ${nice(t.date)}</span></span>${signed(t)}</button></li>`;
+// the day is in the heading, so a row only adds what its title does not say
+const rowText = t => { const sub = t.type === 'move' ? 'Transfer' : t.note ? t.cat : ''; return `${esc(title(t))}${sub ? `<br><span class="muted">${esc(sub)}</span>` : ''}`; };
+const txRow = t => `<li><button class="main" data-act="edit" data-id="${esc(t.id)}"><span>${rowText(t)}</span>${signed(t)}</button></li>`;
+// rows under a heading per day, with what that day added up to
+function byDay(list, row, all = list) {
+  let day = '';
+  return list.map(t => {
+    if (t.date === day) return row(t);
+    day = t.date;
+    const net = all.reduce((a, x) => a + (x.date !== day || x.type === 'move' ? 0 : x.type === 'in' ? x.amount : -x.amount), 0);
+    return `<li class="day"><span>${nice(day)}</span><span class="money num">${net > 0 ? '+' : ''}${fmt(net)}</span></li>${row(t)}`;
+  }).join('');
+}
 const recent = () => [...S.tx].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 const upcoming = until => [...S.rec].filter(r => r.next <= until).sort((a, b) => a.next.localeCompare(b.next));
 
@@ -81,29 +93,52 @@ function backupNote() {
   return `<div class="note">Your records exist only on this iPhone. <button class="link" data-act="backup">Save a backup</button></div>`;
 }
 
+const COLORS = ['#36C994', '#5B8DEF', '#F5A524', '#E5649A', '#9B7BEA', '#3CC7D6', '#E8D25A', '#8A93AD'];
+let face = 0, slice = null; // what the middle of the circle shows
+
+// each arc is a category's share of this month's money in; the empty part is what is not spent
+function ring(m) {
+  const x = Ti.safeToSpend(S, today());
+  const cats = Object.entries(m.cats).sort((a, b) => b[1] - a[1]);
+  if (cats.length > 8) cats.splice(7, cats.length, ['Everything else', cats.slice(7).reduce((a, c) => a + c[1], 0)]);
+  if (slice >= cats.length) slice = null;
+  const full = Math.max(m.in, m.out, 1);
+  let at = 0;
+  const arcs = cats.map(([c, v], i) => {
+    const len = v / full * 100, gap = len > 1.5 ? .7 : 0;
+    const arc = `<circle class="arc ${slice === i ? 'on' : ''}" data-act="pick" data-id="${i}" cx="100" cy="100" r="84" pathLength="100" stroke="${COLORS[i]}" stroke-dasharray="${len - gap} ${100 - len + gap}" stroke-dashoffset="${-at}"><title>${esc(c)}</title></circle>`;
+    at += len;
+    return arc;
+  }).join('');
+  const faces = [
+    ['Safe to spend', x.safe, `until ${nice(x.until)}`],
+    ['A day', x.perDay, `for ${x.days} days`],
+    ['Balance', x.balance, 'all accounts'],
+    ['Spent this month', m.out, `of ${money(m.in)} in`],
+  ];
+  const [label, value, sub] = slice === null ? faces[face] : [esc(cats[slice][0]), cats[slice][1], `${Math.round(cats[slice][1] / m.out * 100)}% of spending`];
+  return `<section class="ring">
+      <div class="dial">
+        <svg viewBox="0 0 200 200" role="img" aria-label="Spending this month by category"><g transform="rotate(-90 100 100)"><circle class="track" cx="100" cy="100" r="84"/>${arcs}</g></svg>
+        <button class="core" data-act="turn" aria-label="Show next figure"><span class="muted">${label}</span><span class="big ${value < 0 ? 'warn' : ''}">${money(value)}</span><span class="muted">${sub}</span></button>
+      </div>
+      <div class="legend">${cats.map(([c, v], i) => `<button class="key ${slice === i ? 'on' : ''}" data-act="pick" data-id="${i}"><i style="background:${COLORS[i]}"></i>${esc(c)}</button>`).join('')}</div>
+      ${slice !== null && cats[slice][0] !== 'Everything else' ? `<button class="link" data-act="seecat" data-id="${esc(cats[slice][0])}">See ${esc(cats[slice][0])} records</button>` : ''}
+      <div class="totals"><div><span class="muted">In this month</span>${money(m.in, 'in')}</div><div><span class="muted">Out this month</span>${money(m.out)}</div></div>
+      <button class="link" data-act="afford">Can I afford it?</button>
+    </section>`;
+}
+
 const screens = {
   home() {
-    const x = Ti.safeToSpend(S, today()), m = Ti.month(S, today().slice(0, 7));
-    const tilt = m.in + m.out ? ((m.out - m.in) / (m.in + m.out)) * 7 : 0; // heavier side goes down
+    const m = Ti.month(S, today().slice(0, 7));
     const soon = upcoming(Ti.iso(new Date(Date.now() + 14 * 864e5)));
     return `<header><h1>Ti11</h1><button class="link" data-act="settings">Settings</button></header>
-      <section class="hero">
-        <div class="muted">Safe to spend until ${nice(x.until)}</div>
-        <div class="big ${x.safe < 0 ? 'warn' : ''}">${money(x.safe)}</div>
-        <div class="muted">${money(x.perDay)} a day for ${x.days} days. Balance ${money(x.balance)}</div>
-        <button class="link" data-act="afford">Can I afford it?</button>
-      </section>
-      <div class="seesaw" role="img" aria-label="This month: in ${fmt(m.in)}, out ${fmt(m.out)}">
-        <div class="beam" style="--tilt:${tilt.toFixed(1)}deg">
-          <div class="load in">${money(m.in)}<small>in this month</small></div>
-          <div class="load">${money(m.out)}<small>out this month</small></div>
-        </div>
-        <div class="pivot"></div>
-      </div>
+      ${ring(m)}
       ${backupNote()}
       ${soon.length ? `<h2>Coming up</h2><ul>${soon.map(recRow).join('')}</ul>` : ''}
       <h2>Latest</h2>
-      ${S.tx.length ? `<ul>${recent().slice(0, 6).map(txRow).join('')}</ul>` : `<div class="note">Start with what you have now: set your account balance in <button class="link" data-act="settings">Settings</button>. Then tap + to record your first spend.</div>`}`;
+      ${S.tx.length ? `<ul>${byDay(recent().slice(0, 6), txRow, S.tx)}</ul>` : `<div class="note">Start with what you have now: set your account balance in <button class="link" data-act="settings">Settings</button>. Then tap + to record your first spend.</div>`}`;
   },
 
   history() {
@@ -172,9 +207,9 @@ function historyList() {
   const sum = type => all.reduce((a, t) => a + (t.type === type ? t.amount : 0), 0);
   const head = query || month ? `<li class="muted">${all.length} records. In ${money(sum('in'))}, out ${money(sum('out'))}</li>` : '';
   const row = picking
-    ? t => `<li><label class="check grow"><input type="checkbox" data-pick="${esc(t.id)}" ${picking.has(t.id) ? 'checked' : ''}><span class="grow">${esc(title(t))}<br><span class="muted">${esc(t.type === 'move' ? 'Transfer' : t.cat)}, ${nice(t.date)}</span></span>${signed(t)}</label></li>`
+    ? t => `<li><label class="check grow"><input type="checkbox" data-pick="${esc(t.id)}" ${picking.has(t.id) ? 'checked' : ''}><span class="grow">${rowText(t)}</span>${signed(t)}</label></li>`
     : txRow;
-  return head + all.slice(0, 200).map(row).join('');
+  return head + byDay(all.slice(0, 200), row, all);
 }
 
 function drawBulk() {
@@ -393,11 +428,31 @@ function sortable(box, done, act) {
   return () => Date.now() - endedAt < 400;
 }
 
+// calculator keypad, shared by new and edited records
+function pressKey(e, k) {
+  if (k === '⌫') return e.slice(0, -1);
+  if (k === '=') { const p = Ti.calc(e); return p > 0 ? String(p / 100) : e; }
+  if ('+−×÷'.includes(k)) return e ? e.replace(/[+−×÷.]$/, '') + k : e;
+  return /^\d{0,7}(\.\d{0,2})?$/.test(e.split(/[+−×÷]/).at(-1) + k) ? e + k : e;
+}
+const displayHtml = () => `<div class="display"><div class="grow"><div class="amount num" aria-live="polite"></div><div class="result muted"></div></div><button type="button" data-key="⌫" aria-label="Delete">⌫</button></div>`;
+const keysHtml = () => `<div class="keys calc">${[...'123÷456×789−.0=+'].map(k => `<button type="button" data-key="${k}" ${'+−×÷='.includes(k) ? 'class="op"' : ''}>${k}</button>`).join('')}</div>`;
+function bindPad(expr, onChange) {
+  const show = () => {
+    sheet.querySelector('.amount').innerHTML = `${expr || '0'} <span class="muted">${esc(S.currency)}</span>`;
+    const p = Ti.calc(expr);
+    sheet.querySelector('.result').textContent = /[+−×÷]/.test(expr) && p !== null ? `= ${fmt(p)}` : '';
+    onChange(expr, p);
+  };
+  sheet.querySelectorAll('[data-key]').forEach(b => b.onclick = () => { expr = pressKey(expr, b.dataset.key); show(); });
+  show();
+}
+
 // quick add: type the amount, tap a category, done
 function add() {
   const d = { type: 'out', amount: '', acc: localStorage.getItem('ti11-acc') || S.accounts[0].id, to: S.accounts[1]?.id, date: today(), note: '' };
   if (!S.accounts.some(a => a.id === d.acc)) d.acc = S.accounts[0].id;
-  const pence = () => toPence(d.amount);
+  const pence = () => Ti.calc(d.amount) || 0;
 
   function commit(cat) {
     if (pence() <= 0) return toast('Type an amount first');
@@ -412,12 +467,11 @@ function add() {
   function draw() {
     const cats = d.type === 'move' ? [] : S.cats[d.type];
     open(`<div class="seg">${[['out', 'Spent'], ['in', 'Income'], ...(S.accounts.length > 1 ? [['move', 'Transfer']] : [])].map(([v, l]) => `<button class="pill ${d.type === v ? 'on' : ''}" data-type="${v}">${l}</button>`).join('')}<button class="pill" data-act="close">Close</button></div>
-      <div class="amount num" aria-live="polite">${esc(d.amount || '0')} <span class="muted">${esc(S.currency)}</span></div>
-      <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-key="${k}" ${k === '⌫' ? 'aria-label="Delete digit"' : ''}>${k}</button>`).join('')}</div>
-      ${d.type !== 'move' && usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}
-      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save. Hold one to move, rename or delete.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
-      <label>Note (optional)<input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Where or what"></label>
-      <div class="row"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>`);
+      ${displayHtml()}
+      <div class="row when"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>
+      <input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Note (optional)" aria-label="Note">
+      ${keysHtml()}
+      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `${usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}<div class="muted hint">Tap a category to save. Hold one to move, rename or delete.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}`);
     sheet.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { d.type = b.dataset.type; draw(); });
     const dropped = sortable(sheet.querySelector('#cats'), order => { S.cats[d.type] = order; save(); }, (kind, name) => {
       const type = d.type;
@@ -435,12 +489,7 @@ function add() {
     sheet.querySelectorAll('[data-again]').forEach(b => b.onclick = () => { close(); again(S.tx.find(t => t.id === b.dataset.again)); });
     const fresh = sheet.querySelector('#newcat');
     if (fresh) fresh.onclick = () => { if (newCategory(d.type)) draw(); };
-    sheet.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
-      const k = b.dataset.key;
-      if (k === '⌫') d.amount = d.amount.slice(0, -1);
-      else if (/^\d{0,7}(\.\d{0,2})?$/.test(d.amount + k)) d.amount += k;
-      sheet.querySelector('.amount').firstChild.textContent = (d.amount || '0') + ' ';
-    });
+    bindPad(d.amount, expr => d.amount = expr);
     sheet.querySelector('#note').oninput = e => d.note = e.target.value;
     sheet.querySelector('#when').onchange = e => d.date = e.target.value;
     sheet.querySelector('#acc').onchange = e => d.acc = e.target.value;
@@ -455,7 +504,7 @@ const actions = {
   edit(id) {
     const t = S.tx.find(x => x.id === id);
     const many = S.accounts.length > 1;
-    form('Edit record', field('Amount', 'amount', pounds(t.amount), DEC) +
+    form('Edit record', `<input type="hidden" name="amount">${displayHtml()}${keysHtml()}` +
       `<label>Kind<select name="type">${options([['out', 'Spent'], ['in', 'Income'], ...(many ? [['move', 'Transfer']] : [])], t.type)}</select></label>
        <label id="catrow">Category<select name="cat"></select></label>
        <label>Account<select name="acc">${accOptions(t.acc)}</select></label>
@@ -467,6 +516,7 @@ const actions = {
         Object.assign(t, f, { amount: toPence(f.amount), cat: f.type === 'move' ? '' : f.cat });
       },
       () => remove(S.tx, t, 'Record'));
+    bindPad(pounds(t.amount).replace(/\.00$/, ''), (_, p) => sheet.querySelector('[name=amount]').value = ((p || 0) / 100).toFixed(2));
     const kind = sheet.querySelector('[name=type]');
     const show = () => {
       const move = kind.value === 'move';
@@ -587,6 +637,8 @@ const actions = {
         : `Yes. ${money(left)} stays safe to spend, ${money(Math.floor(left / x.days))} a day instead of ${money(x.perDay)}.`;
     };
   },
+  turn() { if (slice === null) face = (face + 1) % 4; slice = null; render(); },
+  pick(i) { slice = slice === +i ? null : +i; render(); },
   select() { picking = picking ? null : new Set(); render(); },
   selectAll() { found().slice(0, 200).forEach(t => picking.add(t.id)); render(); },
   bulkDelete() {

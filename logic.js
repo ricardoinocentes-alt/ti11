@@ -62,6 +62,20 @@ const Ti = (() => {
 
   const prevMonth = ym => { const [y, m] = ym.split('-').map(Number); return iso(new Date(y, m - 2, 1)).slice(0, 7); };
 
-  return { iso, date, days, step, nextPayday, balances, total, safeToSpend, month, prevMonth };
+  // "12.50+3×2" -> pence, times and divide first; null if it is not a sum
+  function calc(expr) {
+    const e = String(expr).replace(/[+−×÷.]$/, '');
+    if (!/^\d+(\.\d*)?([+−×÷]\d+(\.\d*)?)*$/.test(e)) return null;
+    const value = e.split(/(?=[+−])/).reduce((sum, term) => {
+      const sign = term[0] === '−' ? -1 : 1;
+      const parts = term.replace(/^[+−]/, '').split(/([×÷])/);
+      let v = +parts[0];
+      for (let i = 1; i < parts.length; i += 2) v = parts[i] === '×' ? v * +parts[i + 1] : v / +parts[i + 1];
+      return sum + sign * v;
+    }, 0);
+    return Number.isFinite(value) ? Math.round(value * 100) : null;
+  }
+
+  return { calc, iso, date, days, step, nextPayday, balances, total, safeToSpend, month, prevMonth };
 })();
 if (typeof module !== 'undefined') module.exports = Ti;
