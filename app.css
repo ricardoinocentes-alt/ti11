@@ -83,5 +83,14 @@ body.locked > :not(#lock) { visibility: hidden; }
 #cats .held { transform: scale(1.1); border-color: var(--mint); color: var(--mint); }
 #cats { gap: 6px; }
 #cats button { min-height: 36px; padding: 4px 12px; font-size: 15px; }
-#bin { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 5; padding: 20px; border: 2px dashed var(--amber, #F5A524); border-radius: 16px; background: var(--raised); color: var(--amber, #F5A524); text-align: center; font-weight: 700; }
-#bin.hot { background: var(--amber, #F5A524); color: #0B0F19; }
+#tray { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 5; padding: 16px 16px 6px; border-radius: 24px; background: var(--raised); border: 1px solid var(--line); box-shadow: 0 -8px 32px rgb(0 0 0 / .5); text-align: center; -webkit-user-select: none; user-select: none; animation: rise .2s ease-out; }
+#tray > div { display: flex; gap: 12px; margin-top: 12px; }
+#tray [data-drop="rename"], #tray [data-drop="delete"] { flex: 1; min-height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg); font-weight: 600; transition: transform .12s; }
+#tray svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+#tray [data-drop="delete"] { color: var(--amber, #F5A524); }
+#tray [data-drop].hot { transform: scale(1.06); background: var(--mint); border-color: var(--mint); color: var(--on-mint); }
+#tray [data-drop="delete"].hot { background: var(--amber, #F5A524); border-color: var(--amber, #F5A524); color: #0B0F19; }
+@keyframes rise { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { #tray { animation: none; } #tray button { transition: none; } }
+#tray.top { top: calc(12px + env(safe-area-inset-top)); bottom: auto; animation-name: drop; }
+@keyframes drop { from { transform: translateY(-100%); } }

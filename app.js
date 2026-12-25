@@ -278,6 +278,17 @@ function newCategory(type) {
   return name;
 }
 
+function renameCat(type, was) {
+  const name = (prompt(`New name for ${was}`, was) || '').trim().slice(0, 30);
+  if (!name || name === was || name in {}) return false;
+  if (S.cats[type].some(c => c !== was && c.toLowerCase() === name.toLowerCase())) { alert('That category already exists. Delete this one and move its records there.'); return false; }
+  usingCat(type, was).forEach(t => t.cat = name);
+  S.cats[type][S.cats[type].indexOf(was)] = name;
+  if (type === 'out' && was in S.budgets) { S.budgets[name] = S.budgets[was]; delete S.budgets[was]; }
+  save();
+  return true;
+}
+
 // records and regular payments filed under a category
 const usingCat = (type, name) => [...S.rec.filter(r => r.type === type && r.cat === name), ...recent().filter(t => t.type === type && t.cat === name)];
 
@@ -322,43 +333,57 @@ function moveOut(type, name, dest) {
   sheet.querySelector('#keep').onclick = () => deleteCat(type, name);
 }
 
-// hold a category, then drag it; returns a check that swallows the tap ending a drag
-function sortable(box, done, drop) {
-  let held = null, timer, start, endedAt = 0, bin = null;
+// hold a category: drag it to reorder, or use the panel (drop on it or tap it) to rename or delete.
+// Returns a check that swallows the tap ending a hold.
+const ICONS = {
+  rename: '<path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/>',
+  delete: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+};
+function sortable(box, done, act) {
+  let held = null, timer, start, moved, endedAt = 0, tray = null;
   if (!box) return () => false;
+  const run = (kind, name) => { tray.remove(); act(kind, name); };
+  const targetAt = e => document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]');
   const stop = e => {
     clearTimeout(timer);
     ['pointermove', 'pointerup', 'pointercancel'].forEach((n, i) => document.removeEventListener(n, i ? stop : move));
     if (!held) return;
-    const gone = e?.type === 'pointerup' && bin.classList.contains('hot') ? held.dataset.cat : null;
-    bin.remove();
+    const name = held.dataset.cat, target = moved && e.type === 'pointerup' ? targetAt(e) : null;
     held.classList.remove('held');
     held = null;
     endedAt = Date.now();
-    if (gone) drop(gone);
-    else done([...box.querySelectorAll('[data-cat]')].map(b => b.dataset.cat));
+    if (target?.dataset.drop) return run(target.dataset.drop, name);
+    if (moved) { tray.remove(); done([...box.querySelectorAll('[data-cat]')].map(b => b.dataset.cat)); }
+    // held without moving: the panel stays so its buttons can be tapped
   };
   const move = e => {
-    if (!held) { if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) stop(); return; } // a scroll, not a hold
+    const far = Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10;
+    if (!held) { if (far) stop(e); return; } // a scroll, not a hold
+    if (!far && !moved) return;
+    moved = true;
     const at = document.elementFromPoint(e.clientX, e.clientY);
-    bin.classList.toggle('hot', at === bin);
+    tray.querySelectorAll('[data-drop]').forEach(b => b.classList.toggle('hot', b === at?.closest('[data-drop]')));
     const over = at?.closest('[data-cat]');
     if (!over || over === held || over.parentNode !== box) return;
     const later = held.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
     box.insertBefore(held, later ? over.nextSibling : over);
   };
+  const show = name => {
+    box.closest('dialog').querySelector('#tray')?.remove();
+    tray = document.createElement('div');
+    tray.id = 'tray';
+    tray.innerHTML = `<strong>${esc(name)}</strong><div>${Object.entries(ICONS).map(([k, d]) => `<button data-drop="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>${k === 'rename' ? 'Rename' : 'Delete'}</button>`).join('')}</div><button class="link" data-drop="">Cancel</button>`;
+    box.closest('dialog').append(tray);
+    // out of the way of the categories: go to the top if the bottom would cover them
+    if (box.getBoundingClientRect().bottom > innerHeight - tray.offsetHeight - 12) tray.classList.add('top');
+    tray.querySelectorAll('button').forEach(b => b.onclick = () => b.dataset.drop ? run(b.dataset.drop, name) : tray.remove());
+  };
   box.addEventListener('pointerdown', e => {
     const chip = e.target.closest('[data-cat]');
     if (!chip) return;
     start = { x: e.clientX, y: e.clientY };
-    timer = setTimeout(() => {
-      held = chip;
-      chip.classList.add('held');
-      bin = document.createElement('div');
-      bin.id = 'bin';
-      bin.textContent = 'Drag here to delete';
-      box.closest('dialog').append(bin);
-    }, 350);
+    moved = false;
+    timer = setTimeout(() => { held = chip; chip.classList.add('held'); show(chip.dataset.cat); }, 350);
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', stop);
     document.addEventListener('pointercancel', stop);
@@ -390,12 +415,13 @@ function add() {
       <div class="amount num" aria-live="polite">${esc(d.amount || '0')} <span class="muted">${esc(S.currency)}</span></div>
       <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-key="${k}" ${k === '⌫' ? 'aria-label="Delete digit"' : ''}>${k}</button>`).join('')}</div>
       ${d.type !== 'move' && usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}
-      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save. Hold and drag to reorder or delete.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
+      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save. Hold one to move, rename or delete.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
       <label>Note (optional)<input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Where or what"></label>
       <div class="row"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>`);
     sheet.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { d.type = b.dataset.type; draw(); });
-    const dropped = sortable(sheet.querySelector('#cats'), order => { S.cats[d.type] = order; save(); }, name => {
+    const dropped = sortable(sheet.querySelector('#cats'), order => { S.cats[d.type] = order; save(); }, (kind, name) => {
       const type = d.type;
+      if (kind === 'rename') { renameCat(type, name); return draw(); }
       if (S.cats[type].length === 1) { toast('Keep at least one category'); return draw(); }
       if (usingCat(type, name).length) return moveOut(type, name); // has records: choose where they go
       const undo = snapshot();
@@ -542,15 +568,8 @@ const actions = {
   },
   addcat(type) { if (newCategory(type)) actions.categories(type); },
   renamecat(id) {
-    const type = id.slice(0, id.indexOf(':')), was = id.slice(type.length + 1);
-    const name = (prompt(`New name for ${was}`, was) || '').trim().slice(0, 30);
-    if (!name || name === was || name in {}) return;
-    if (S.cats[type].some(c => c !== was && c.toLowerCase() === name.toLowerCase())) return alert('That category already exists. Delete this one and move its records there.');
-    usingCat(type, was).forEach(t => t.cat = name);
-    S.cats[type][S.cats[type].indexOf(was)] = name;
-    if (type === 'out' && was in S.budgets) { S.budgets[name] = S.budgets[was]; delete S.budgets[was]; }
-    save();
-    actions.categories(type);
+    const type = id.slice(0, id.indexOf(':'));
+    if (renameCat(type, id.slice(type.length + 1))) actions.categories(type);
   },
   dropcat(id) {
     const type = id.slice(0, id.indexOf(':')), name = id.slice(type.length + 1);
