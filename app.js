@@ -30,7 +30,7 @@ function normalize(raw) {
   return s;
 }
 
-let S = fresh(), tab = 'home', query = '';
+let S = fresh(), tab = 'home', query = '', month = '', picking = null;
 try { const saved = localStorage.getItem(KEY); if (saved) S = normalize(JSON.parse(saved)); }
 catch (e) {
   // keep the unreadable data aside instead of overwriting it with an empty book
@@ -60,6 +60,12 @@ function toast(text, undo) {
   toast.t = setTimeout(() => toastBox.className = '', 5000);
 }
 
+// call before a change; the returned function puts everything back
+function snapshot() {
+  const was = JSON.stringify(S);
+  return () => { S = normalize(JSON.parse(was)); save(); };
+}
+
 const txRow = t => `<li><button class="main" data-act="edit" data-id="${esc(t.id)}"><span>${esc(title(t))}<br><span class="muted">${esc(t.type === 'move' ? 'Transfer' : t.cat)}, ${nice(t.date)}</span></span>${signed(t)}</button></li>`;
 const recent = () => [...S.tx].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 const upcoming = until => [...S.rec].filter(r => r.next <= until).sort((a, b) => a.next.localeCompare(b.next));
@@ -84,6 +90,7 @@ const screens = {
         <div class="muted">Safe to spend until ${nice(x.until)}</div>
         <div class="big ${x.safe < 0 ? 'warn' : ''}">${money(x.safe)}</div>
         <div class="muted">${money(x.perDay)} a day for ${x.days} days. Balance ${money(x.balance)}</div>
+        <button class="link" data-act="afford">Can I afford it?</button>
       </section>
       <div class="seesaw" role="img" aria-label="This month: in ${fmt(m.in)}, out ${fmt(m.out)}">
         <div class="beam" style="--tilt:${tilt.toFixed(1)}deg">
@@ -99,7 +106,12 @@ const screens = {
   },
 
   history() {
-    return `<h1>History</h1><input id="search" type="search" placeholder="Search notes and categories" aria-label="Search" value="${esc(query)}"><ul id="list">${historyList()}</ul>`;
+    const months = [...new Set(S.tx.map(t => t.date.slice(0, 7)))].sort().reverse();
+    if (month && !months.includes(month)) month = '';
+    return `<header><h1>History</h1>${S.tx.length ? `<button class="link" data-act="select">${picking ? 'Done' : 'Select'}</button>` : ''}</header>
+      <input id="search" type="search" placeholder="Search notes and categories" aria-label="Search" value="${esc(query)}">
+      <select id="month" aria-label="Month">${options([['', 'All months'], ...months.map(k => [k, Ti.date(k + '-01').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })])], month)}</select>
+      ${picking ? '<div id="bulk" class="bulk"></div>' : ''}<ul id="list">${historyList()}</ul>`;
   },
 
   plan() {
@@ -141,22 +153,43 @@ const screens = {
     return `<h1>Insights</h1>
       ${notes.length ? notes.map(n => `<div class="note">${n}</div>`).join('') : '<div class="note">Record a few days of spending and patterns show up here.</div>'}
       <h2>Where it went this month</h2>
-      <ul>${cats.map(([c, v]) => `<li><span class="grow">${esc(c)}<div class="bar"><i style="width:${v / cats[0][1] * 100}%"></i></div></span>${money(v)}</li>`).join('') || '<li class="muted">Nothing spent yet.</li>'}</ul>
+      <ul>${cats.map(([c, v]) => `<li><button class="main" data-act="seecat" data-id="${esc(c)}"><span class="grow">${esc(c)}<div class="bar"><i style="width:${v / cats[0][1] * 100}%"></i></div></span>${money(v)}</button></li>`).join('') || '<li class="muted">Nothing spent yet.</li>'}</ul>
       <h2>Last six months</h2>
       <ul>${hist.map(([k, v]) => `<li><span style="width:44px">${Ti.date(k + '-01').toLocaleDateString('en-GB', { month: 'short' })}</span><span class="grow"><div class="bar"><i style="width:${v.in / max * 100}%"></i></div><div class="bar"><i style="width:${v.out / max * 100}%;background:var(--ink)"></i></div></span><span class="muted" style="width:96px;text-align:right">${money(v.in - v.out)}</span></li>`).join('')}</ul>
       <p class="muted">Mint is money in, the second bar is money out, the figure is what was left.</p>`;
   },
 };
 
-function historyList() {
+function found() {
   const q = query.toLowerCase();
-  const found = recent().filter(t => !q || `${t.note} ${t.cat} ${accName(t.acc)}`.toLowerCase().includes(q));
-  return found.slice(0, 200).map(txRow).join('') || `<li class="muted">${q ? 'No matches.' : 'Nothing recorded yet.'}</li>`;
+  return recent().filter(t => t.date.startsWith(month) && (!q || `${t.note} ${t.cat} ${accName(t.acc)}`.toLowerCase().includes(q)));
+}
+
+function historyList() {
+  const all = found();
+  if (!all.length) return `<li class="muted">${query || month ? 'No matches.' : 'Nothing recorded yet.'}</li>`;
+  const sum = type => all.reduce((a, t) => a + (t.type === type ? t.amount : 0), 0);
+  const head = query || month ? `<li class="muted">${all.length} records. In ${money(sum('in'))}, out ${money(sum('out'))}</li>` : '';
+  const row = picking
+    ? t => `<li><label class="check grow"><input type="checkbox" data-pick="${esc(t.id)}" ${picking.has(t.id) ? 'checked' : ''}><span class="grow">${esc(title(t))}<br><span class="muted">${esc(t.type === 'move' ? 'Transfer' : t.cat)}, ${nice(t.date)}</span></span>${signed(t)}</label></li>`
+    : txRow;
+  return head + all.slice(0, 200).map(row).join('');
+}
+
+function drawBulk() {
+  const bar = $('#bulk');
+  if (!bar) return;
+  const sel = S.tx.filter(t => picking.has(t.id)), types = new Set(sel.map(t => t.type));
+  const type = types.size === 1 && !types.has('move') ? [...types][0] : null;
+  bar.innerHTML = `<button class="link" data-act="selectAll">Select all shown</button>
+    <select id="bulkcat" aria-label="Change category" ${type ? '' : 'disabled'}>${options([['', sel.length ? `Move ${sel.length} to category` : 'Tick records below'], ...(type ? S.cats[type].map(c => [c, c]) : [])], '')}</select>
+    <button class="pill" data-act="bulkDelete" ${sel.length ? '' : 'disabled'}>Delete</button>`;
 }
 
 function render() {
   document.body.classList.toggle('hide', S.hide);
   view.innerHTML = screens[tab]();
+  drawBulk();
   document.querySelectorAll('nav [data-go]').forEach(b => b.toggleAttribute('aria-current', b.dataset.go === tab));
 }
 
@@ -184,6 +217,54 @@ function remove(list, item, what) {
   toast(`${what} deleted`, () => { list.splice(i, 0, item); save(); });
 }
 
+// move part of one record into another category
+function split(t) {
+  form('Split record', `<p class="muted">${esc(title(t))}, ${fmt(t.amount)}. Say how much belongs somewhere else.</p>` + field('Amount to split off', 'amount', '', DEC) + `<label>Its category<select name="cat">${options(S.cats[t.type].map(c => [c, c]))}</select></label>`,
+    f => {
+      const part = toPence(f.amount);
+      if (part <= 0 || part >= t.amount) return false;
+      const undo = snapshot();
+      t.amount -= part;
+      S.tx.push({ ...t, id: uid(), amount: part, cat: f.cat });
+      toast('Record split', undo);
+    });
+}
+
+// same thing as before, dated today
+function again(t) {
+  const copy = { ...t, id: uid(), date: today() };
+  delete copy.rec;
+  S.tx.push(copy);
+  save();
+  toast(`Saved ${fmt(copy.amount)} again`, () => { S.tx = S.tx.filter(x => x !== copy); save(); });
+}
+
+// things recorded at least twice with the same amount, note and category
+function usuals(type) {
+  const seen = new Map();
+  for (const t of recent().slice(0, 200)) {
+    if (t.type !== type || t.rec) continue;
+    const k = JSON.stringify([t.cat, t.note, t.amount]), hit = seen.get(k) || { t, n: 0 };
+    hit.n++;
+    seen.set(k, hit);
+  }
+  return [...seen.values()].filter(h => h.n > 1).sort((a, b) => b.n - a.n).slice(0, 3).map(h => h.t);
+}
+
+// its records, payments and money all move to the account you pick
+function dropAccount(a) {
+  const others = S.accounts.filter(x => x !== a);
+  form(`Delete ${esc(a.name)}`, `<p class="muted">Its records, regular payments and balance move to the account you pick. Transfers between the two disappear.</p><label>Move to<select name="to">${options(others.map(x => [x.id, x.name]))}</select></label>`,
+    f => {
+      const undo = snapshot(), dest = others.find(x => x.id === f.to), swap = id => id === a.id ? dest.id : id;
+      dest.start += a.start;
+      S.tx = S.tx.map(t => ({ ...t, acc: swap(t.acc), to: swap(t.to) })).filter(t => t.type !== 'move' || t.acc !== t.to);
+      S.rec.forEach(r => r.acc = swap(r.acc));
+      S.accounts = others;
+      toast(`${a.name} deleted`, undo);
+    });
+}
+
 // returns the category's name (the existing one if already there), or nothing if cancelled
 function newCategory(type) {
   const name = (prompt(type === 'in' ? 'New income category' : 'New spending category') || '').trim().slice(0, 30);
@@ -198,12 +279,12 @@ function newCategory(type) {
 // records and regular payments filed under a category
 const usingCat = (type, name) => [...S.rec.filter(r => r.type === type && r.cat === name), ...recent().filter(t => t.type === type && t.cat === name)];
 
-function deleteCat(type, name) {
+function deleteCat(type, name, undo = snapshot()) {
   S.cats[type].splice(S.cats[type].indexOf(name), 1);
   if (type === 'out') delete S.budgets[name];
   save();
   actions.categories(type);
-  toast(`${name} deleted`);
+  toast(`${name} deleted`, () => { undo(); if (sheet.open) actions.categories(type); });
 }
 
 // tick some, pick where they go, repeat until the category is empty, then it is deleted
@@ -229,12 +310,14 @@ function moveOut(type, name, dest) {
   sheet.querySelector('#newdest').onclick = () => { const c = newCategory(type); if (c && c !== name) moveOut(type, name, c); };
   go.onclick = () => {
     const to = sheet.querySelector('#dest').value, picked = boxes.filter(b => b.checked).map(b => items[+b.value]);
+    const undo = snapshot();
     picked.forEach(t => t.cat = to);
-    if (picked.length === items.length) deleteCat(type, name);
-    else { save(); moveOut(type, name); }
-    toast(`${picked.length} moved to ${to}`);
+    if (picked.length === items.length) return deleteCat(type, name, undo);
+    save();
+    moveOut(type, name);
+    toast(`${picked.length} moved to ${to}`, () => { undo(); close(); });
   };
-  sheet.querySelector('#keep').onclick = () => { if (confirm(`Delete ${name}? ${items.length} records keep that name.`)) deleteCat(type, name); };
+  sheet.querySelector('#keep').onclick = () => deleteCat(type, name);
 }
 
 // quick add: type the amount, tap a category, done
@@ -261,11 +344,13 @@ function add() {
     open(`<div class="seg">${[['out', 'Spent'], ['in', 'Received'], ...(S.accounts.length > 1 ? [['move', 'Transfer']] : [])].map(([v, l]) => `<button class="pill ${d.type === v ? 'on' : ''}" data-type="${v}">${l}</button>`).join('')}<button class="pill" data-act="close">Close</button></div>
       <div class="amount num" aria-live="polite">${esc(d.amount || '0')} <span class="muted">${esc(S.currency)}</span></div>
       <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-key="${k}" ${k === '⌫' ? 'aria-label="Delete digit"' : ''}>${k}</button>`).join('')}</div>
+      ${d.type !== 'move' && usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}
       ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save</div><div class="chips">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
       <label>Note (optional)<input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Where or what"></label>
       <div class="row"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>`);
     sheet.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { d.type = b.dataset.type; draw(); });
     sheet.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => commit(b.dataset.cat));
+    sheet.querySelectorAll('[data-again]').forEach(b => b.onclick = () => { close(); again(S.tx.find(t => t.id === b.dataset.again)); });
     const fresh = sheet.querySelector('#newcat');
     if (fresh) fresh.onclick = () => { if (newCategory(d.type)) draw(); };
     sheet.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
@@ -287,10 +372,32 @@ const actions = {
   add, close,
   edit(id) {
     const t = S.tx.find(x => x.id === id);
-    const cats = t.type === 'move' ? '' : `<label>Category<select name="cat">${options([...new Set([...S.cats[t.type], t.cat])].map(c => [c, c]), t.cat)}</select></label>`;
-    form('Edit record', field('Amount', 'amount', pounds(t.amount), DEC) + cats + `<label>Account<select name="acc">${accOptions(t.acc)}</select></label>` + field('Date', 'date', t.date, 'type="date" required') + field('Note', 'note', t.note),
-      f => { if (toPence(f.amount) <= 0) return false; Object.assign(t, f, { amount: toPence(f.amount) }); },
+    const many = S.accounts.length > 1;
+    form('Edit record', field('Amount', 'amount', pounds(t.amount), DEC) +
+      `<label>Kind<select name="type">${options([['out', 'Spent'], ['in', 'Received'], ...(many ? [['move', 'Transfer']] : [])], t.type)}</select></label>
+       <label id="catrow">Category<select name="cat"></select></label>
+       <label>Account<select name="acc">${accOptions(t.acc)}</select></label>
+       <label id="torow">To account<select name="to">${accOptions(t.to)}</select></label>` +
+      field('Date', 'date', t.date, 'type="date" required') + field('Note', 'note', t.note) +
+      `<div class="actions"><button type="button" class="pill" id="again">Record again</button>${t.type === 'move' ? '' : '<button type="button" class="pill" id="split">Split</button>'}</div>`,
+      f => {
+        if (toPence(f.amount) <= 0 || (f.type === 'move' && f.acc === f.to)) return false;
+        Object.assign(t, f, { amount: toPence(f.amount), cat: f.type === 'move' ? '' : f.cat });
+      },
       () => remove(S.tx, t, 'Record'));
+    const kind = sheet.querySelector('[name=type]');
+    const show = () => {
+      const move = kind.value === 'move';
+      sheet.querySelector('#catrow').hidden = move;
+      sheet.querySelector('#torow').hidden = !move;
+      const list = move ? [] : [...new Set([...S.cats[kind.value], ...(kind.value === t.type ? [t.cat] : [])])];
+      sheet.querySelector('[name=cat]').innerHTML = options(list.map(c => [c, c]), t.cat);
+    };
+    kind.onchange = show;
+    show();
+    sheet.querySelector('#again').onclick = () => { close(); again(t); };
+    const cut = sheet.querySelector('#split');
+    if (cut) cut.onclick = () => split(t);
   },
   budget(cat) {
     form(cat ? `${esc(cat)} budget` : 'New budget',
@@ -343,6 +450,9 @@ const actions = {
         if (a) { a.name = f.name; a.start += toPence(f.balance) - now; }
         else S.accounts.push({ id: uid(), name: f.name, start: toPence(f.balance) });
       });
+    if (!a || S.accounts.length < 2) return;
+    sheet.querySelector('form').insertAdjacentHTML('beforeend', '<button type="button" class="link warn" id="dropacc">Delete account</button>');
+    sheet.querySelector('#dropacc').onclick = () => dropAccount(a);
   },
   settings() {
     open(`<h2 style="margin-top:0">Settings</h2>
@@ -368,18 +478,49 @@ const actions = {
   },
   categories(type) {
     open(`<h2 style="margin-top:0">${type === 'in' ? 'Income' : 'Spending'} categories</h2>
-      <ul>${S.cats[type].map(c => `<li><span>${esc(c)}</span><button class="link" data-act="dropcat" data-id="${type}:${esc(c)}" aria-label="Delete ${esc(c)}">Delete</button></li>`).join('')}</ul>
+      <ul>${S.cats[type].map(c => `<li><span>${esc(c)}</span><span><button class="link" data-act="renamecat" data-id="${type}:${esc(c)}" aria-label="Rename ${esc(c)}">Rename</button> <button class="link" data-act="dropcat" data-id="${type}:${esc(c)}" aria-label="Delete ${esc(c)}">Delete</button></span></li>`).join('')}</ul>
       <button class="link" data-act="addcat" data-id="${type}">Add category</button>
       <p class="muted">If a category has records, you can move them before deleting it.</p>
       <div class="actions"><button class="primary" data-act="settings">Back</button></div>`);
   },
   addcat(type) { if (newCategory(type)) actions.categories(type); },
+  renamecat(id) {
+    const type = id.slice(0, id.indexOf(':')), was = id.slice(type.length + 1);
+    const name = (prompt(`New name for ${was}`, was) || '').trim().slice(0, 30);
+    if (!name || name === was || name in {}) return;
+    if (S.cats[type].some(c => c !== was && c.toLowerCase() === name.toLowerCase())) return alert('That category already exists. Delete this one and move its records there.');
+    usingCat(type, was).forEach(t => t.cat = name);
+    S.cats[type][S.cats[type].indexOf(was)] = name;
+    if (type === 'out' && was in S.budgets) { S.budgets[name] = S.budgets[was]; delete S.budgets[was]; }
+    save();
+    actions.categories(type);
+  },
   dropcat(id) {
     const type = id.slice(0, id.indexOf(':')), name = id.slice(type.length + 1);
     if (S.cats[type].length === 1) return alert('Keep at least one category.');
     if (usingCat(type, name).length) return moveOut(type, name);
     if (confirm(`Delete ${name}?`)) deleteCat(type, name);
   },
+  afford() {
+    const x = Ti.safeToSpend(S, today());
+    open(`<h2 style="margin-top:0">Can I afford it?</h2>${field('Price', 'price', '', DEC)}<div class="note" id="verdict">Type a price. Nothing is recorded.</div><div class="actions"><button class="primary" data-act="close">Done</button></div>`);
+    sheet.querySelector('[name=price]').oninput = e => {
+      const price = toPence(e.target.value), left = x.safe - price;
+      $('#verdict').innerHTML = price <= 0 ? 'Type a price. Nothing is recorded.' : left < 0
+        ? `Not yet. You would be ${money(-left)} short before ${nice(x.until)}.`
+        : `Yes. ${money(left)} stays safe to spend, ${money(Math.floor(left / x.days))} a day instead of ${money(x.perDay)}.`;
+    };
+  },
+  select() { picking = picking ? null : new Set(); render(); },
+  selectAll() { found().slice(0, 200).forEach(t => picking.add(t.id)); render(); },
+  bulkDelete() {
+    const undo = snapshot(), n = S.tx.filter(t => picking.has(t.id)).length;
+    S.tx = S.tx.filter(t => !picking.has(t.id));
+    picking = null;
+    save();
+    toast(`${n} records deleted`, undo);
+  },
+  seecat(cat) { tab = 'history'; query = cat; month = today().slice(0, 7); picking = null; render(); scrollTo(0, 0); },
   hide() { S.hide = !S.hide; save(); actions.settings(); },
   async backup() {
     if (await share(`ti11-backup-${today()}.json`, JSON.stringify(S), 'application/json')) { S.backup = today(); save(); }
@@ -410,13 +551,25 @@ async function share(name, text, type) {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act],[data-go]');
   if (!b) return;
-  if (b.dataset.go) { tab = b.dataset.go; render(); scrollTo(0, 0); }
+  if (b.dataset.go) { tab = b.dataset.go; picking = null; render(); scrollTo(0, 0); }
   else actions[b.dataset.act](b.dataset.id);
 });
 document.addEventListener('input', e => {
   if (e.target.id !== 'search') return;
   query = e.target.value;
   $('#list').innerHTML = historyList();
+});
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.id === 'month') { month = el.value; render(); }
+  else if (el.dataset.pick) { el.checked ? picking.add(el.dataset.pick) : picking.delete(el.dataset.pick); drawBulk(); }
+  else if (el.id === 'bulkcat' && el.value) {
+    const undo = snapshot(), sel = S.tx.filter(t => picking.has(t.id)), to = el.value;
+    sel.forEach(t => t.cat = to);
+    picking = null;
+    save();
+    toast(`${sel.length} moved to ${to}`, undo);
+  }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open) render(); });
 

@@ -67,3 +67,9 @@ input, select { display: block; width: 100%; min-height: 48px; margin-top: 4px; 
 .check { display: flex; align-items: center; gap: 12px; margin: 0; min-height: 44px; font-size: 17px; color: var(--ink); }
 .check input { width: 24px; min-height: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--mint); }
 button:disabled { opacity: .45; }
+
+[hidden] { display: none !important; }
+#month { margin-top: 8px; width: 100%; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.bulk { justify-content: space-between; }
+.bulk select { order: 3; flex-basis: 100%; }
