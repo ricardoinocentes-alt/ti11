@@ -147,6 +147,30 @@ function clockText(now = new Date(), zone = Intl.DateTimeFormat().resolvedOption
 }
 setInterval(() => { const el = $('#clock'); if (!el) return; el.textContent = clockText(); $('#sky').classList.toggle('night', isNight(hourIn())); }, 5000);
 
+let shown = null; // month tapped on the chart, newest by default
+
+// money in and out per month as two lines on one scale
+function trend(hist) {
+  const max = Math.max(100, ...hist.map(([, v]) => Math.max(v.in, v.out)));
+  const step = [1, 2, 2.5, 5, 10].map(n => n * 10 ** Math.floor(Math.log10(max / 300))).find(n => n * 3 >= max / 100);
+  const top = step * 300, i = shown ?? hist.length - 1;
+  const x = n => 44 + n * (264 / (hist.length - 1)), y = p => 140 - p / top * 126;
+  const short = k => Ti.date(k + '-01').toLocaleDateString('en-GB', { month: 'short' });
+  const tick = n => S.hide ? '' : n >= 1000 ? `${n / 1000}k` : String(n);
+  const series = key => `<polyline class="line ${key}" points="${hist.map(([, v], n) => `${x(n)},${y(v[key])}`).join(' ')}"/>${hist.map(([, v], n) => `<circle class="dot ${key}" cx="${x(n)}" cy="${y(v[key])}" r="${n === i ? 6 : 4}"/>`).join('')}`;
+  const [k, v] = hist[i];
+  return `<div class="chart">
+      <div class="keyline"><span><i class="in"></i>Income</span><span><i class="out"></i>Spending</span></div>
+      <svg viewBox="0 0 320 162" role="img" aria-label="Income and spending for the last ${hist.length} months, figures listed below">
+        ${[0, 1, 2, 3].map(n => `<line class="grid" x1="36" x2="316" y1="${y(n * step * 100)}" y2="${y(n * step * 100)}"/><text x="30" y="${y(n * step * 100) + 3}" text-anchor="end">${tick(n * step)}</text>`).join('')}
+        <line class="cursor" x1="${x(i)}" x2="${x(i)}" y1="14" y2="140"/>
+        ${series('in')}${series('out')}
+        ${hist.map(([m], n) => `<text x="${x(n)}" y="156" text-anchor="middle" ${n === i ? 'class="on"' : ''}>${short(m)}</text><rect data-act="showMonth" data-id="${n}" x="${x(n) - 26}" y="0" width="52" height="162" fill="transparent"/>`).join('')}
+      </svg>
+      <div class="readout" aria-live="polite"><strong>${short(k)}</strong><span>In ${money(v.in)}</span><span>Out ${money(v.out)}</span><span>Left ${money(v.in - v.out)}</span></div>
+    </div>`;
+}
+
 const screens = {
   home() {
     const m = Ti.month(S, today().slice(0, 7));
@@ -203,14 +227,14 @@ const screens = {
     const top = Math.max(...by);
     if (top && S.tx.length >= 20) notes.push(`${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][by.indexOf(top)]} has been your biggest spending day over the last 8 weeks.`);
     const months = [ym]; while (months.length < 6) months.unshift(Ti.prevMonth(months[0]));
-    const hist = months.map(k => [k, Ti.month(S, k)]), max = Math.max(1, ...hist.map(([, v]) => Math.max(v.in, v.out)));
+    const hist = months.map(k => [k, Ti.month(S, k)]);
     return `<h1>Insights</h1>
       ${notes.length ? notes.map(n => `<div class="note">${n}</div>`).join('') : '<div class="note">Record a few days of spending and patterns show up here.</div>'}
       <h2>Where it went this month</h2>
       <ul>${cats.map(([c, v]) => `<li><button class="main" data-act="seecat" data-id="${esc(c)}"><span class="grow">${esc(c)}<div class="bar"><i style="width:${v / cats[0][1] * 100}%"></i></div></span>${money(v)}</button></li>`).join('') || '<li class="muted">Nothing spent yet.</li>'}</ul>
-      <h2>Last six months</h2>
-      <ul>${hist.map(([k, v]) => `<li><span style="width:44px">${Ti.date(k + '-01').toLocaleDateString('en-GB', { month: 'short' })}</span><span class="grow"><div class="bar"><i style="width:${v.in / max * 100}%"></i></div><div class="bar"><i style="width:${v.out / max * 100}%;background:var(--ink)"></i></div></span><span class="muted" style="width:96px;text-align:right">${money(v.in - v.out)}</span></li>`).join('')}</ul>
-      <p class="muted">Mint is money in, the second bar is money out, the figure is what was left.</p>`;
+      <h2>Income and spending by month</h2>
+      ${trend(hist)}
+      <ul>${[...hist].reverse().filter(([, v]) => v.in || v.out).map(([k, v]) => `<li><span class="grow">${Ti.date(k + '-01').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}</span>${money(v.in, 'in')}${money(-v.out)}</li>`).join('')}</ul>`;
   },
 };
 
@@ -660,6 +684,7 @@ const actions = {
         : `Yes. ${money(left)} stays safe to spend, ${money(Math.floor(left / x.days))} a day instead of ${money(x.perDay)}.`;
     };
   },
+  showMonth(n) { shown = +n; render(); },
   turn() { if (slice === null) face = (face + 1) % 4; slice = null; render(); },
   pick(i) { slice = slice === +i ? null : +i; render(); },
   select() { picking = picking ? null : new Set(); render(); },

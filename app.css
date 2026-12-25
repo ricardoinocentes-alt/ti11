@@ -122,3 +122,21 @@ li.day { padding: 16px 0 4px; border-bottom: 2px solid var(--muted); color: var(
 #sky.night .moon { opacity: 1; animation: moonfade 5s ease-in-out infinite; }
 @keyframes moonfade { 0% { opacity: 0; } 30%, 75% { opacity: 1; } 100% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { #sky .sun, #sky .moon { transition: none; } #sky.night .moon { animation: none; } }
+:root { --spend: #5B8DEF; }
+@media (prefers-color-scheme: light) { :root { --spend: #3B68D0; } }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { fill: var(--muted); font-size: 10px; }
+.chart text.on { fill: var(--ink); font-weight: 700; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .cursor { stroke: var(--muted); stroke-width: 1; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .line.in { stroke: var(--mint); }
+.chart .line.out { stroke: var(--spend); }
+.chart .dot { stroke: var(--bg); stroke-width: 2; }
+.chart .dot.in { fill: var(--mint); }
+.chart .dot.out { fill: var(--spend); }
+.chart rect { cursor: pointer; }
+.keyline { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.keyline i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--mint); }
+.keyline i.out { background: var(--spend); }
+.readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; background: var(--raised); border-radius: 12px; padding: 8px 12px; margin: 6px 0; font-size: 13px; }
