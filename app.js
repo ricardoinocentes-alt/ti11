@@ -9,7 +9,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const today = () => Ti.iso(new Date());
 
-const fresh = () => ({ v: 1, currency: 'GBP', payday: 25, hide: false, backup: '', accounts: [{ id: 'main', name: 'Current account', start: 0 }], tx: [], rec: [], goals: [], budgets: {} });
+const fresh = () => ({ v: 1, currency: 'GBP', payday: 25, cats: { out: [...CATS.out], in: [...CATS.in] }, hide: false, backup: '', accounts: [{ id: 'main', name: 'Current account', start: 0 }], tx: [], rec: [], goals: [], budgets: {} });
 
 // also used on imported files, so never trust the shape
 function normalize(raw) {
@@ -19,6 +19,8 @@ function normalize(raw) {
   const day = d => /^\d{4}-\d\d-\d\d$/.test(d) ? d : today();
   s.currency = /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'GBP';
   s.payday = Math.min(31, Math.max(1, int(s.payday)));
+  const names = (list, base) => Array.isArray(list) && list.length ? [...new Set(list.map(String))].filter(n => !(n in {})) : [...base];
+  s.cats = { out: names(s.cats?.out, CATS.out), in: names(s.cats?.in, CATS.in) };
   s.accounts = s.accounts.map(a => ({ ...a, start: int(a.start) }));
   const ids = new Set(s.accounts.map(a => a.id)), acc = id => ids.has(id) ? id : s.accounts[0].id;
   const type = t => t === 'in' || t === 'move' ? t : 'out';
@@ -182,6 +184,17 @@ function remove(list, item, what) {
   toast(`${what} deleted`, () => { list.splice(i, 0, item); save(); });
 }
 
+// returns the category's name (the existing one if already there), or nothing if cancelled
+function newCategory(type) {
+  const name = (prompt(type === 'in' ? 'New income category' : 'New spending category') || '').trim().slice(0, 30);
+  if (!name || name in {}) return;
+  const same = S.cats[type].find(c => c.toLowerCase() === name.toLowerCase());
+  if (same) return same;
+  S.cats[type].push(name);
+  save();
+  return name;
+}
+
 // quick add: type the amount, tap a category, done
 function add() {
   const d = { type: 'out', amount: '', acc: localStorage.getItem('ti11-acc') || S.accounts[0].id, to: S.accounts[1]?.id, date: today(), note: '' };
@@ -202,15 +215,17 @@ function add() {
     // most used first, so the usual tap is the nearest
     const used = {};
     for (const t of S.tx.slice(-200)) if (t.type === d.type) used[t.cat] = (used[t.cat] || 0) + 1;
-    const cats = d.type === 'move' ? [] : [...CATS[d.type]].sort((a, b) => (used[b] || 0) - (used[a] || 0));
+    const cats = d.type === 'move' ? [] : [...S.cats[d.type]].sort((a, b) => (used[b] || 0) - (used[a] || 0));
     open(`<div class="seg">${[['out', 'Spent'], ['in', 'Received'], ...(S.accounts.length > 1 ? [['move', 'Transfer']] : [])].map(([v, l]) => `<button class="pill ${d.type === v ? 'on' : ''}" data-type="${v}">${l}</button>`).join('')}<button class="pill" data-act="close">Close</button></div>
       <div class="amount num" aria-live="polite">${esc(d.amount || '0')} <span class="muted">${esc(S.currency)}</span></div>
       <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-key="${k}" ${k === '⌫' ? 'aria-label="Delete digit"' : ''}>${k}</button>`).join('')}</div>
-      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save</div><div class="chips">${cats.map(c => `<button class="pill" data-cat="${c}">${c}</button>`).join('')}</div>`}
+      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save</div><div class="chips">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
       <label>Note (optional)<input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Where or what"></label>
       <div class="row"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>`);
     sheet.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { d.type = b.dataset.type; draw(); });
     sheet.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => commit(b.dataset.cat));
+    const fresh = sheet.querySelector('#newcat');
+    if (fresh) fresh.onclick = () => { if (newCategory(d.type)) draw(); };
     sheet.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
       const k = b.dataset.key;
       if (k === '⌫') d.amount = d.amount.slice(0, -1);
@@ -230,14 +245,14 @@ const actions = {
   add, close,
   edit(id) {
     const t = S.tx.find(x => x.id === id);
-    const cats = t.type === 'move' ? '' : `<label>Category<select name="cat">${options([...new Set([...CATS[t.type], t.cat])].map(c => [c, c]), t.cat)}</select></label>`;
+    const cats = t.type === 'move' ? '' : `<label>Category<select name="cat">${options([...new Set([...S.cats[t.type], t.cat])].map(c => [c, c]), t.cat)}</select></label>`;
     form('Edit record', field('Amount', 'amount', pounds(t.amount), DEC) + cats + `<label>Account<select name="acc">${accOptions(t.acc)}</select></label>` + field('Date', 'date', t.date, 'type="date" required') + field('Note', 'note', t.note),
       f => { if (toPence(f.amount) <= 0) return false; Object.assign(t, f, { amount: toPence(f.amount) }); },
       () => remove(S.tx, t, 'Record'));
   },
   budget(cat) {
     form(cat ? `${esc(cat)} budget` : 'New budget',
-      (cat ? '' : `<label>Category<select name="cat">${options(CATS.out.filter(c => !(c in S.budgets)).map(c => [c, c]))}</select></label>`) + field('Monthly limit', 'limit', pounds(S.budgets[cat]), DEC),
+      (cat ? '' : `<label>Category<select name="cat">${options(S.cats.out.filter(c => !(c in S.budgets)).map(c => [c, c]))}</select></label>`) + field('Monthly limit', 'limit', pounds(S.budgets[cat]), DEC),
       f => { if (toPence(f.limit) <= 0) return false; S.budgets[cat || f.cat] = toPence(f.limit); },
       cat && (() => delete S.budgets[cat]));
   },
@@ -248,7 +263,7 @@ const actions = {
       `<label>Direction<select name="type">${options([['out', 'Money out'], ['in', 'Money in']], v.type)}</select></label>
        <label>Repeats<select name="every">${options([['week', 'Every week'], ['month', 'Every month'], ['year', 'Every year']], v.every)}</select></label>` +
       field('Next date', 'next', v.next, 'type="date" required') +
-      `<label>Category<select name="cat">${options([...new Set([...CATS.out, ...CATS.in])].map(c => [c, c]), v.cat)}</select></label><label>Account<select name="acc">${accOptions(v.acc)}</select></label>`,
+      `<label>Category<select name="cat">${options([...new Set([...S.cats.out, ...S.cats.in, v.cat])].map(c => [c, c]), v.cat)}</select></label><label>Account<select name="acc">${accOptions(v.acc)}</select></label>`,
       f => {
         if (toPence(f.amount) <= 0) return false;
         const data = { ...f, amount: toPence(f.amount), day: +f.next.slice(8) };
@@ -291,6 +306,8 @@ const actions = {
     open(`<h2 style="margin-top:0">Settings</h2>
       <ul>${S.accounts.map(a => `<li><button class="main" data-act="account" data-id="${esc(a.id)}"><span>${esc(a.name)}</span>${money(Ti.balances(S, today())[a.id])}</button></li>`).join('')}</ul>
       <button class="link" data-act="account">Add account</button>
+      <label>Categories</label>
+      <div class="actions"><button class="pill" data-act="categories" data-id="out">Spending</button><button class="pill" data-act="categories" data-id="in">Income</button></div>
       <label>Payday (day of month)<input id="payday" type="number" min="1" max="31" inputmode="numeric" value="${S.payday}"></label>
       <label>Currency<select id="currency">${options([['GBP', 'Pound'], ['EUR', 'Euro'], ['USD', 'US dollar'], ['BRL', 'Brazilian real']], S.currency)}</select></label>
       <div class="actions"><button class="pill" data-act="hide">${S.hide ? 'Show amounts' : 'Hide amounts'}</button><button class="pill" data-act="backup">Save backup</button></div>
@@ -306,6 +323,22 @@ const actions = {
         S = next; close(); save(); toast('Backup restored');
       } catch (err) { alert(err.message); }
     };
+  },
+  categories(type) {
+    open(`<h2 style="margin-top:0">${type === 'in' ? 'Income' : 'Spending'} categories</h2>
+      <ul>${S.cats[type].map(c => `<li><span>${esc(c)}</span><button class="link" data-act="dropcat" data-id="${type}:${esc(c)}" aria-label="Remove ${esc(c)}">Remove</button></li>`).join('')}</ul>
+      <button class="link" data-act="addcat" data-id="${type}">Add category</button>
+      <p class="muted">Removing a category keeps the records already using it.</p>
+      <div class="actions"><button class="primary" data-act="settings">Back</button></div>`);
+  },
+  addcat(type) { if (newCategory(type)) actions.categories(type); },
+  dropcat(id) {
+    const type = id.slice(0, id.indexOf(':')), name = id.slice(type.length + 1), list = S.cats[type];
+    if (list.length === 1) return alert('Keep at least one category.');
+    if (!confirm(`Remove ${name}?`)) return;
+    list.splice(list.indexOf(name), 1);
+    save();
+    actions.categories(type);
   },
   hide() { S.hide = !S.hide; save(); actions.settings(); },
   async backup() {
