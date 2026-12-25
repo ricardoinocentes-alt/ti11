@@ -468,7 +468,7 @@ function add() {
     const cats = d.type === 'move' ? [] : S.cats[d.type];
     open(`<div class="seg">${[['out', 'Spent'], ['in', 'Income'], ...(S.accounts.length > 1 ? [['move', 'Transfer']] : [])].map(([v, l]) => `<button class="pill ${d.type === v ? 'on' : ''}" data-type="${v}">${l}</button>`).join('')}<button class="pill" data-act="close">Close</button></div>
       ${displayHtml()}
-      <div class="row when"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>
+      <div class="row when"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}<option value="+new">+ Add account</option></select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>
       <input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Note (optional)" aria-label="Note">
       ${keysHtml()}
       ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `${usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}<div class="muted hint">Tap a category to save. Hold one to move, rename or delete.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}`);
@@ -492,7 +492,12 @@ function add() {
     bindPad(d.amount, expr => d.amount = expr);
     sheet.querySelector('#note').oninput = e => d.note = e.target.value;
     sheet.querySelector('#when').onchange = e => d.date = e.target.value;
-    sheet.querySelector('#acc').onchange = e => d.acc = e.target.value;
+    sheet.querySelector('#acc').onchange = e => {
+      if (e.target.value !== '+new') return d.acc = e.target.value;
+      const name = (prompt('Name of the new account') || '').trim().slice(0, 30);
+      if (name) { d.acc = uid(); S.accounts.push({ id: d.acc, name, start: 0 }); save(); toast('Account added. Set its balance in Settings.'); }
+      draw();
+    };
     const to = sheet.querySelector('#to');
     if (to) to.onchange = e => d.to = e.target.value;
   }
