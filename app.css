@@ -78,3 +78,6 @@ body.locked > :not(#lock) { visibility: hidden; }
 #lock { position: fixed; inset: 0; z-index: 99; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: var(--bg); }
 #lock .keys { width: 100%; max-width: 320px; }
 .dots { font-size: 24px; letter-spacing: 10px; color: var(--mint); }
+
+#cats button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#cats .held { transform: scale(1.1); border-color: var(--mint); color: var(--mint); }

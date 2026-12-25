@@ -320,6 +320,40 @@ function moveOut(type, name, dest) {
   sheet.querySelector('#keep').onclick = () => deleteCat(type, name);
 }
 
+// hold a category, then drag it; returns a check that swallows the tap ending a drag
+function sortable(box, done) {
+  let held = null, timer, start, endedAt = 0;
+  if (!box) return () => false;
+  const stop = () => {
+    clearTimeout(timer);
+    ['pointermove', 'pointerup', 'pointercancel'].forEach((n, i) => document.removeEventListener(n, i ? stop : move));
+    if (!held) return;
+    held.classList.remove('held');
+    held = null;
+    endedAt = Date.now();
+    done([...box.querySelectorAll('[data-cat]')].map(b => b.dataset.cat));
+  };
+  const move = e => {
+    if (!held) { if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) stop(); return; } // a scroll, not a hold
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-cat]');
+    if (!over || over === held || over.parentNode !== box) return;
+    const later = held.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
+    box.insertBefore(held, later ? over.nextSibling : over);
+  };
+  box.addEventListener('pointerdown', e => {
+    const chip = e.target.closest('[data-cat]');
+    if (!chip) return;
+    start = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(() => { held = chip; chip.classList.add('held'); }, 350);
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', stop);
+    document.addEventListener('pointercancel', stop);
+  });
+  box.addEventListener('touchmove', e => { if (held) e.preventDefault(); }, { passive: false });
+  box.addEventListener('contextmenu', e => e.preventDefault());
+  return () => Date.now() - endedAt < 400;
+}
+
 // quick add: type the amount, tap a category, done
 function add() {
   const d = { type: 'out', amount: '', acc: localStorage.getItem('ti11-acc') || S.accounts[0].id, to: S.accounts[1]?.id, date: today(), note: '' };
@@ -337,19 +371,17 @@ function add() {
   }
 
   function draw() {
-    // most used first, so the usual tap is the nearest
-    const used = {};
-    for (const t of S.tx.slice(-200)) if (t.type === d.type) used[t.cat] = (used[t.cat] || 0) + 1;
-    const cats = d.type === 'move' ? [] : [...S.cats[d.type]].sort((a, b) => (used[b] || 0) - (used[a] || 0));
-    open(`<div class="seg">${[['out', 'Spent'], ['in', 'Received'], ...(S.accounts.length > 1 ? [['move', 'Transfer']] : [])].map(([v, l]) => `<button class="pill ${d.type === v ? 'on' : ''}" data-type="${v}">${l}</button>`).join('')}<button class="pill" data-act="close">Close</button></div>
+    const cats = d.type === 'move' ? [] : S.cats[d.type];
+    open(`<div class="seg">${[['out', 'Spent'], ['in', 'Income'], ...(S.accounts.length > 1 ? [['move', 'Transfer']] : [])].map(([v, l]) => `<button class="pill ${d.type === v ? 'on' : ''}" data-type="${v}">${l}</button>`).join('')}<button class="pill" data-act="close">Close</button></div>
       <div class="amount num" aria-live="polite">${esc(d.amount || '0')} <span class="muted">${esc(S.currency)}</span></div>
       <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-key="${k}" ${k === '⌫' ? 'aria-label="Delete digit"' : ''}>${k}</button>`).join('')}</div>
       ${d.type !== 'move' && usuals(d.type).length ? `<div class="muted">Usual ones, one tap</div><div class="chips">${usuals(d.type).map(t => `<button class="pill on" data-again="${esc(t.id)}">${esc(title(t))} ${money(t.amount)}</button>`).join('')}</div>` : ''}
-      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save</div><div class="chips">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
+      ${d.type === 'move' ? '<div class="actions"><button class="primary" data-cat="">Save transfer</button></div>' : `<div class="muted">Tap a category to save. Hold and drag to reorder.</div><div class="chips" id="cats">${cats.map(c => `<button class="pill" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button class="pill link" id="newcat">+ New</button></div>`}
       <label>Note (optional)<input id="note" value="${esc(d.note)}" autocomplete="off" placeholder="Where or what"></label>
       <div class="row"><input id="when" type="date" value="${d.date}" aria-label="Date"><select id="acc" aria-label="From account">${accOptions(d.acc)}</select>${d.type === 'move' ? `<select id="to" aria-label="To account">${accOptions(d.to)}</select>` : ''}</div>`);
     sheet.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { d.type = b.dataset.type; draw(); });
-    sheet.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => commit(b.dataset.cat));
+    const dropped = sortable(sheet.querySelector('#cats'), order => { S.cats[d.type] = order; save(); });
+    sheet.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { if (!dropped()) commit(b.dataset.cat); });
     sheet.querySelectorAll('[data-again]').forEach(b => b.onclick = () => { close(); again(S.tx.find(t => t.id === b.dataset.again)); });
     const fresh = sheet.querySelector('#newcat');
     if (fresh) fresh.onclick = () => { if (newCategory(d.type)) draw(); };
@@ -374,7 +406,7 @@ const actions = {
     const t = S.tx.find(x => x.id === id);
     const many = S.accounts.length > 1;
     form('Edit record', field('Amount', 'amount', pounds(t.amount), DEC) +
-      `<label>Kind<select name="type">${options([['out', 'Spent'], ['in', 'Received'], ...(many ? [['move', 'Transfer']] : [])], t.type)}</select></label>
+      `<label>Kind<select name="type">${options([['out', 'Spent'], ['in', 'Income'], ...(many ? [['move', 'Transfer']] : [])], t.type)}</select></label>
        <label id="catrow">Category<select name="cat"></select></label>
        <label>Account<select name="acc">${accOptions(t.acc)}</select></label>
        <label id="torow">To account<select name="to">${accOptions(t.to)}</select></label>` +
