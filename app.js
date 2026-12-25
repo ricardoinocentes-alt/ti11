@@ -458,6 +458,7 @@ const actions = {
     open(`<h2 style="margin-top:0">Settings</h2>
       <ul>${S.accounts.map(a => `<li><button class="main" data-act="account" data-id="${esc(a.id)}"><span>${esc(a.name)}</span>${money(Ti.balances(S, today())[a.id])}</button></li>`).join('')}</ul>
       <button class="link" data-act="account">Add account</button>
+      ${lockButtons()}
       <label>Categories</label>
       <div class="actions"><button class="pill" data-act="categories" data-id="out">Spending</button><button class="pill" data-act="categories" data-id="in">Income</button></div>
       <label>Payday (day of month)<input id="payday" type="number" min="1" max="31" inputmode="numeric" value="${S.payday}"></label>
