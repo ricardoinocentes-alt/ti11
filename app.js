@@ -482,7 +482,8 @@ const displayHtml = () => `<div class="display"><div class="grow"><div class="am
 const keysHtml = () => `<div class="keys calc">${[...'123÷456×789−.0=+'].map(k => `<button type="button" data-key="${k}" ${'+−×÷='.includes(k) ? 'class="op"' : ''}>${k}</button>`).join('')}</div>`;
 function bindPad(expr, onChange) {
   const show = () => {
-    sheet.querySelector('.amount').innerHTML = `${expr || '0'} <span class="muted">${esc(S.currency)}</span>`;
+    sheet.querySelector('.amount').classList.toggle('long', expr.length > 11);
+    sheet.querySelector('.amount').innerHTML = `${expr.replace(/[+−×÷]/g, '<wbr>$&') || '0'} <span class="muted">${esc(S.currency)}</span>`;
     const p = Ti.calc(expr);
     sheet.querySelector('.result').textContent = /[+−×÷]/.test(expr) && p !== null ? `= ${fmt(p)}` : '';
     onChange(expr, p);
