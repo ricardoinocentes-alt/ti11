@@ -15,13 +15,6 @@ const Ti = (() => {
     return iso(onDay(d.getFullYear(), d.getMonth() + months, day || d.getDate()));
   }
 
-  function nextPayday(today, payday) {
-    const t = date(today);
-    let p = onDay(t.getFullYear(), t.getMonth(), payday);
-    if (iso(p) <= today) p = onDay(t.getFullYear(), t.getMonth() + 1, payday);
-    return iso(p);
-  }
-
   function balances(s, upto = '9999-12-31') {
     const b = Object.fromEntries(s.accounts.map(a => [a.id, a.start]));
     for (const t of s.tx) {
@@ -34,19 +27,19 @@ const Ti = (() => {
 
   const total = b => Object.values(b).reduce((a, n) => a + n, 0);
 
-  // balance today, minus goal money, minus every bill due before the next payday
+  // this month's money in, minus money out, minus bills still due this month; starts at zero on the 1st
   function safeToSpend(s, today) {
-    const until = nextPayday(today, s.payday);
+    const t = date(today);
+    const next = iso(new Date(t.getFullYear(), t.getMonth() + 1, 1));
     let bills = 0;
     for (const r of s.rec) {
       if (r.type !== 'out') continue;
-      for (let d = r.next, i = 0; d < until && i < 60; d = step(d, r.every, r.day), i++) bills += r.amount;
+      for (let d = r.next, i = 0; d < next && i < 60; d = step(d, r.every, r.day), i++) bills += r.amount;
     }
-    const balance = total(balances(s, today));
-    const goals = s.goals.reduce((a, g) => a + g.saved, 0);
-    const safe = balance - goals - bills;
-    const left = Math.max(1, days(today, until));
-    return { balance, goals, bills, safe, until, days: left, perDay: Math.max(0, Math.floor(safe / left)) };
+    const m = month(s, today.slice(0, 7), t.getDate());
+    const safe = m.in - m.out - bills;
+    const left = days(today, next);
+    return { balance: total(balances(s, today)), bills, safe, until: iso(new Date(t.getFullYear(), t.getMonth() + 1, 0)), days: left, perDay: Math.max(0, Math.floor(safe / left)) };
   }
 
   // totals for one month ('YYYY-MM'); `toDay` limits to the first n days for a fair comparison
@@ -76,6 +69,6 @@ const Ti = (() => {
     return Number.isFinite(value) ? Math.round(value * 100) : null;
   }
 
-  return { calc, iso, date, days, step, nextPayday, balances, total, safeToSpend, month, prevMonth };
+  return { calc, iso, date, days, step, balances, total, safeToSpend, month, prevMonth };
 })();
 if (typeof module !== 'undefined') module.exports = Ti;

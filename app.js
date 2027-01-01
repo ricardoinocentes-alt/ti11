@@ -612,7 +612,7 @@ const actions = {
     form(g ? 'Edit goal' : 'New goal',
       field('Name', 'name', g?.name, 'required placeholder="Holiday, emergency fund"') + field('Target', 'target', pounds(g?.target), DEC) +
       field('Set aside so far', 'saved', pounds(g?.saved), DEC) + field('Target date (optional)', 'by', g?.by, 'type="date"') +
-      '<p class="muted">Money set aside stays in your account but is left out of safe to spend.</p>',
+      '<p class="muted">Money set aside stays in your account.</p>',
       f => {
         if (toPence(f.target) <= 0) return false;
         const data = { ...f, target: toPence(f.target), saved: toPence(f.saved) };
@@ -640,13 +640,12 @@ const actions = {
       ${lockButtons()}
       <label>Categories</label>
       <div class="actions"><button class="pill" data-act="categories" data-id="out">Spending</button><button class="pill" data-act="categories" data-id="in">Income</button></div>
-      <label>Payday (day of month)<input id="payday" type="number" min="1" max="31" inputmode="numeric" value="${S.payday}"></label>
+      <p class="muted">Safe to spend starts at zero on the 1st of each month. Your records and account balances are kept.</p>
       <label>Currency<select id="currency">${options([['GBP', 'Pound'], ['EUR', 'Euro'], ['USD', 'US dollar'], ['BRL', 'Brazilian real']], S.currency)}</select></label>
       <div class="actions"><button class="pill" data-act="hide">${S.hide ? 'Show amounts' : 'Hide amounts'}</button><button class="pill" data-act="backup">Save backup</button></div>
       <div class="actions"><button class="pill" data-act="csv">Export spreadsheet</button><label class="pill" style="flex:1;text-align:center;margin:0;line-height:30px;color:inherit">Restore backup<input id="restore" type="file" accept=".json,application/json" hidden></label></div>
       <p class="muted">${S.backup ? `Last backup ${nice(S.backup)}.` : 'No backup yet.'} Everything stays on this iPhone.</p>
       <div class="actions"><button class="primary" data-act="close">Done</button></div>`);
-    $('#payday').onchange = e => { S.payday = Math.min(31, Math.max(1, +e.target.value || 1)); save(); };
     $('#currency').onchange = e => { S.currency = e.target.value; save(); actions.settings(); };
     $('#restore').onchange = async e => {
       try {
