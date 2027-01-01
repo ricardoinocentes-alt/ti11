@@ -15,10 +15,22 @@ const Ti = (() => {
     return iso(onDay(d.getFullYear(), d.getMonth() + months, day || d.getDate()));
   }
 
+  // a new month starts every account at zero; earlier records stay in History but no longer count
+  function roll(s, today) {
+    const ym = today.slice(0, 7);
+    if (s.month === ym) return false;
+    for (const a of s.accounts) a.start = 0;
+    s.month = ym;
+    return true;
+  }
+
+  const monthEnd = today => { const d = date(today); return iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
+
   function balances(s, upto = '9999-12-31') {
+    const from = s.month ? s.month + '-01' : '';
     const b = Object.fromEntries(s.accounts.map(a => [a.id, a.start]));
     for (const t of s.tx) {
-      if (t.date > upto) continue;
+      if (t.date > upto || t.date < from) continue;
       if (t.type === 'move') { b[t.acc] -= t.amount; b[t.to] += t.amount; }
       else b[t.acc] += t.type === 'in' ? t.amount : -t.amount;
     }
@@ -36,10 +48,10 @@ const Ti = (() => {
       if (r.type !== 'out') continue;
       for (let d = r.next, i = 0; d < next && i < 60; d = step(d, r.every, r.day), i++) bills += r.amount;
     }
-    const m = month(s, today.slice(0, 7), t.getDate());
+    const m = month(s, today.slice(0, 7));
     const safe = m.in - m.out - bills;
     const left = days(today, next);
-    return { balance: total(balances(s, today)), bills, safe, until: iso(new Date(t.getFullYear(), t.getMonth() + 1, 0)), days: left, perDay: Math.max(0, Math.floor(safe / left)) };
+    return { balance: total(balances(s, monthEnd(today))), bills, safe, until: monthEnd(today), days: left, perDay: Math.max(0, Math.floor(safe / left)) };
   }
 
   // totals for one month ('YYYY-MM'); `toDay` limits to the first n days for a fair comparison
@@ -69,6 +81,6 @@ const Ti = (() => {
     return Number.isFinite(value) ? Math.round(value * 100) : null;
   }
 
-  return { calc, iso, date, days, step, balances, total, safeToSpend, month, prevMonth };
+  return { calc, iso, date, days, step, roll, monthEnd, balances, total, safeToSpend, month, prevMonth };
 })();
 if (typeof module !== 'undefined') module.exports = Ti;

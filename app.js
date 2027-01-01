@@ -265,6 +265,7 @@ function drawBulk() {
 }
 
 function render() {
+  if (Ti.roll(S, today())) localStorage.setItem(KEY, JSON.stringify(S));
   document.body.classList.toggle('hide', S.hide);
   view.innerHTML = screens[tab]();
   drawBulk();
@@ -622,7 +623,7 @@ const actions = {
   },
   account(id) {
     const a = S.accounts.find(x => x.id === id);
-    const now = a ? Ti.balances(S, today())[a.id] : 0;
+    const now = a ? Ti.balances(S, Ti.monthEnd(today()))[a.id] : 0;
     form(a ? 'Edit account' : 'New account',
       field('Name', 'name', a?.name, 'required') + field('Balance today', 'balance', (now / 100).toFixed(2), 'inputmode="text" autocomplete="off"') + '<p class="muted">Use a minus sign for a credit card you owe on.</p>',
       f => {
@@ -635,12 +636,12 @@ const actions = {
   },
   settings() {
     open(`<h2 style="margin-top:0">Settings</h2>
-      <ul>${S.accounts.map(a => `<li><button class="main" data-act="account" data-id="${esc(a.id)}"><span>${esc(a.name)}</span>${money(Ti.balances(S, today())[a.id])}</button></li>`).join('')}</ul>
+      <ul>${S.accounts.map(a => `<li><button class="main" data-act="account" data-id="${esc(a.id)}"><span>${esc(a.name)}</span>${money(Ti.balances(S, Ti.monthEnd(today()))[a.id])}</button></li>`).join('')}</ul>
       <button class="link" data-act="account">Add account</button>
       ${lockButtons()}
       <label>Categories</label>
       <div class="actions"><button class="pill" data-act="categories" data-id="out">Spending</button><button class="pill" data-act="categories" data-id="in">Income</button></div>
-      <p class="muted">Safe to spend starts at zero on the 1st of each month. Your records and account balances are kept.</p>
+      <p class="muted">Safe to spend starts at zero on the 1st of each month. Account balances start at zero too. Your records are kept.</p>
       <label>Currency<select id="currency">${options([['GBP', 'Pound'], ['EUR', 'Euro'], ['USD', 'US dollar'], ['BRL', 'Brazilian real']], S.currency)}</select></label>
       <div class="actions"><button class="pill" data-act="hide">${S.hide ? 'Show amounts' : 'Hide amounts'}</button><button class="pill" data-act="backup">Save backup</button></div>
       <div class="actions"><button class="pill" data-act="csv">Export spreadsheet</button><label class="pill" style="flex:1;text-align:center;margin:0;line-height:30px;color:inherit">Restore backup<input id="restore" type="file" accept=".json,application/json" hidden></label></div>

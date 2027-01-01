@@ -40,4 +40,17 @@ assert.equal(Ti.calc('12+'), 1200);
 assert.equal(Ti.calc('5÷0'), null);
 assert.equal(Ti.calc(''), null);
 assert.equal(Ti.calc('alert(1)'), null);
+// made-up figures: old opening balance, income on the 1st, payment dated the 2nd
+const r = { accounts: [{ id: 'a', start: 500000 }], rec: [], goals: [], tx: [
+  { type: 'out', amount: 2000, cat: 'x', acc: 'a', date: '2026-12-03' },
+  { type: 'in', amount: 100000, cat: 'x', acc: 'a', date: '2027-01-01' },
+  { type: 'out', amount: 25000, cat: 'x', acc: 'a', date: '2027-01-02' },
+] };
+assert.equal(Ti.roll(r, '2027-01-01'), true);
+assert.equal(Ti.roll(r, '2027-01-31'), false);
+const z = Ti.safeToSpend(r, '2027-01-01');
+assert.equal(z.safe, 75000);
+assert.equal(z.balance, 75000);
+Ti.roll(r, '2027-02-01');
+assert.equal(Ti.safeToSpend(r, '2027-02-01').balance, 0);
 console.log('logic ok');
